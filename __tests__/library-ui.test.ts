@@ -12,6 +12,7 @@ function harness() {
     tag: string
     children: Node[] = []
     listeners: Record<string, () => void> = {}
+    attributes: Record<string, string> = {}
     value = ''
     checked = false
     parent: Node | null = null
@@ -48,6 +49,9 @@ function harness() {
     }
     addEventListener(name: string, callback: () => void) {
       this.listeners[name] = callback
+    }
+    setAttribute(name: string, value: string) {
+      this.attributes[name] = value
     }
     contains(node: Node): boolean {
       return this === node || this.children.some(child => child.contains(node))
@@ -98,8 +102,12 @@ it('renders videos without torrent names below paths and preserves rows across b
   const row = h.nodes.get('magnets')!.children[0]
   const button = row.children[1]
   assert.equal(row.tag, 'article')
-  assert.equal(row.children[0].children[0].textContent, 'Season/Episode.mkv · 0.0 MiB')
-  assert.equal(row.children[0].children.length, 1)
+  const [heading, metadata, path] = row.children[0].children
+  assert.equal(heading.tag, 'h2')
+  assert.equal(heading.textContent, 'Episode')
+  assert.equal(metadata.textContent, '0.0\u00a0MiB')
+  assert.equal(path.textContent, 'Season/Episode.mkv')
+  assert.equal(row.children[0].children.length, 3)
   button.listeners.click()
   assert.deepEqual(h.messages.at(-1)!, ['play', '1:0'])
   h.receive({ ...library, busy: true })
@@ -114,13 +122,18 @@ it('shows matching paths directly and updates empty states when busy changes', (
   h.nodes.get('search')!.value = 'season'
   h.nodes.get('search')!.listeners.input()
   assert.equal(h.nodes.get('magnets')!.children.length, 1)
-  assert.equal(h.nodes.get('magnets')!.children[0].children[0].textContent, 'Episode')
+  assert.equal(
+    h.nodes.get('magnets')!.children[0].children[0].children[2].textContent,
+    'Season/Episode.mkv'
+  )
   h.receive({ connected: true, busy: true, libraryRevision: 3, magnets: [] })
   const empty = h.nodes.get('magnets')!.children[0]
   assert.equal(empty.hidden, true)
+  assert.equal(h.nodes.get('count')!.hidden, true)
   h.receive({ connected: true, busy: false, libraryRevision: 3, magnets: [] })
   assert.equal(h.nodes.get('magnets')!.children[0], empty)
   assert.equal(empty.hidden, false)
+  assert.equal(h.nodes.get('count')!.hidden, false)
 })
 
 it('follows the plugin theme and switches immediately', () => {
@@ -132,6 +145,23 @@ it('follows the plugin theme and switches immediately', () => {
   assert.deepEqual(h.messages.at(-1)!, ['theme', 'light'])
   h.receive({ ...library, theme: 'system' })
   assert.equal(h.nodes.get('theme')!.value, 'system')
+})
+
+it('keeps the settings disclosure stable across updates and surfaces TMDB feedback when closed', () => {
+  const h = harness()
+  const settings = new h.Node('section')
+  settings.hidden = true
+  h.nodes.set('settings', settings)
+  const toggle = h.nodes.get('settings-toggle')!
+  toggle.listeners.click()
+  h.receive(library)
+  assert.equal(settings.hidden, false)
+  assert.equal(toggle.attributes['aria-expanded'], 'true')
+  toggle.listeners.click()
+  h.receive({ ...library, tmdbMessage: 'Unable to save the TMDB API key.' })
+  assert.equal(settings.hidden, true)
+  assert.equal(toggle.attributes['aria-expanded'], 'false')
+  assert.equal(h.nodes.get('tmdb-status')!.textContent, 'Unable to save the TMDB API key.')
 })
 
 it('ignores accents and combines search words across magnet names and file metadata', () => {
@@ -158,8 +188,8 @@ it('ignores accents and combines search words across magnet names and file metad
   h.nodes.get('search')!.listeners.input()
   assert.equal(h.nodes.get('magnets')!.children.length, 1)
   const row = h.nodes.get('magnets')!.children[0]
-  assert.equal(row.children[0].textContent, 'Amélie')
-  assert.equal(row.children[0].children[0].textContent, '2001 · 1080P')
+  assert.equal(row.children[0].children[0].textContent, 'Amélie')
+  assert.equal(row.children[0].children[1].textContent, '2001 · 1080P · Unknown size')
 })
 
 it('clears the submitted TMDB key and loads posters lazily with a failure fallback', () => {
@@ -276,7 +306,7 @@ it('keeps other magnets usable during deletion and preserves their rows and post
   assert.equal(container.children.length, 1)
   assert.equal(container.children[0], original)
   assert.equal(original.children[2].children[1], poster)
-  assert.equal(h.nodes.get('count')!.textContent, '1 / 1 magnets · 1 video(s)')
+  assert.equal(h.nodes.get('count')!.textContent, '1 magnet · 1 video')
 })
 it('updates the empty state after deleting the only search result without losing other files', () => {
   const h = harness()
@@ -288,7 +318,7 @@ it('updates the empty state after deleting the only search result without losing
   h.receive({ ...library, magnets: [magnet] })
   h.receive({ ...library, libraryRevision: 2, magnets: [{ ...magnet, files: [magnet.files[1]] }] })
   assert.equal(h.nodes.get('magnets')!.children[0].textContent, 'No results.')
-  assert.equal(h.nodes.get('count')!.textContent, '0 / 1 magnets · 1 video(s)')
+  assert.equal(h.nodes.get('count')!.textContent, '0 of 1 magnet · 1 video in library')
 })
 
 it('renders searchable TMDB titles and episode names', () => {
@@ -311,8 +341,8 @@ it('renders searchable TMDB titles and episode names', () => {
   }
   h.receive(state)
   const info = h.nodes.get('magnets')!.children[0].children[0]
-  assert.equal(info.textContent, 'La Série — Le retour')
-  assert.equal(info.children[0].textContent, 'S03E07')
+  assert.equal(info.children[0].textContent, 'La Série — Le retour')
+  assert.equal(info.children[1].textContent, 'S03E07 · 0.0\u00a0MiB')
   h.nodes.get('search')!.value = 'série retour'
   h.nodes.get('search')!.listeners.input()
   assert.equal(h.nodes.get('magnets')!.children.length, 1)
@@ -335,5 +365,5 @@ it('renders season-only metadata without an undefined episode number', () => {
     ],
   })
   const info = h.nodes.get('magnets')!.children[0].children[0]
-  assert.equal(info.children[0].textContent, 'S02')
+  assert.equal(info.children[1].textContent, 'S02 · 0.0\u00a0MiB')
 })

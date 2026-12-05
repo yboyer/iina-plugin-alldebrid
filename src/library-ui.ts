@@ -38,7 +38,10 @@ function text<K extends keyof HTMLElementTagNameMap>(
 function size(bytes: number) {
   if (!bytes) return 'Unknown size'
   const unit = bytes >= 1073741824 ? 1073741824 : 1048576
-  return (bytes / unit).toFixed(1) + (unit === 1073741824 ? ' GiB' : ' MiB')
+  return `${(bytes / unit).toFixed(1)}\u00a0${unit === 1073741824 ? 'GiB' : 'MiB'}`
+}
+function quantity(count: number, noun: string) {
+  return `${count.toLocaleString('en')} ${noun}${count === 1 ? '' : 's'}`
 }
 function normalize(value: unknown) {
   return String(value || '')
@@ -64,12 +67,12 @@ function render() {
   el('refresh').hidden = el('disconnect').hidden = !state.connected && !state.pin
   el('refresh').disabled = state.busy || !!(state.deleting || []).length || !state.connected
   el('connect').disabled = state.busy || !!state.pin
+  el('count').hidden = state.busy && !state.magnets.length
   el('message').textContent = state.message || ''
-  el('tmdb-status').textContent =
-    state.tmdbMessage ||
-    (state.tmdbConfigured
-      ? 'TMDB enabled. Save an empty key to disable.'
-      : 'Add your TMDB API key to enable movie posters.')
+  el('tmdb-status').textContent = state.tmdbMessage || ''
+  el('tmdb-hint').textContent = state.tmdbConfigured
+    ? 'TMDB enabled. Save an empty key to disable.'
+    : 'Add your TMDB API key to enable movie posters.'
   el('pin').hidden = !state.pin
   if (state.pin) {
     el('code').textContent = state.pin.code
@@ -78,12 +81,8 @@ function render() {
   for (const button of mediaButtons) updateButton(button)
   if (emptyMessage) emptyMessage.hidden = state.busy
   const query = normalize(el('search').value).trim()
-  const renderKey = JSON.stringify([
-    state.connected,
-    state.libraryRevision,
-    query,
-    el('ready-only').checked,
-  ])
+  const readyOnly = el('ready-only').checked
+  const renderKey = JSON.stringify([state.connected, state.libraryRevision, query, readyOnly])
   if (renderKey === renderedKey) return
   renderedKey = renderKey
   const container = el('magnets')
@@ -98,7 +97,7 @@ function render() {
   let shown = 0
   for (const magnet of state.magnets) {
     total += magnet.files.length
-    if (el('ready-only').checked && !magnet.ready) continue
+    if (readyOnly && !magnet.ready) continue
     const words = query.split(/\s+/).filter(Boolean)
     const matches = words.every(word => normalize(magnet.name).includes(word))
     const files = magnet.files.filter(file => {
@@ -157,16 +156,18 @@ function render() {
         meta.language,
         meta.codec,
         meta.source,
+        size(file.size),
       ].filter(Boolean)
       const title = file.tmdbTitle || meta.title || file.name
-      const info = text(
-        'div',
-        file.episodeTitle ? `${title} — ${file.episodeTitle}` : title,
-        'file-info'
+      const heading = text('h2', file.episodeTitle ? `${title} — ${file.episodeTitle}` : title)
+      heading.id = `title-${file.id}`
+      const info = text('div', '', 'file-info')
+      info.append(
+        heading,
+        text('small', labels.join(' · '), 'file-meta'),
+        text('small', file.path, 'file-path')
       )
-      if (labels.length) info.append(text('small', labels.join(' · ')))
-      info.append(text('small', `${file.path} · ${size(file.size)}`))
-      const button: MediaButton = text('button', 'Play')
+      const button: MediaButton = text('button', 'Play', 'play-media')
       button.disabled = state.busy
       mediaButtons.push(button)
       button.addEventListener('click', () => iina.postMessage('play', file.id))
@@ -178,6 +179,8 @@ function render() {
         control.mediaId = file.id
         control.magnetId = magnet.id
         control.isDelete = control === remove
+        control.id = `${control.isDelete ? 'delete' : 'play'}-${file.id}`
+        control.setAttribute('aria-labelledby', `${control.id} ${heading.id}`)
         updateButton(control)
       }
       remove.addEventListener('click', () => {
@@ -219,9 +222,10 @@ function render() {
       desired.push(row)
     }
   }
-  el('count').textContent = state.connected
-    ? `${shown} / ${state.magnets.length} magnets · ${total} video(s)`
-    : ''
+  const totals = `${quantity(state.magnets.length, 'magnet')} · ${quantity(total, 'video')}`
+  const count =
+    query || readyOnly ? `${shown.toLocaleString('en')} of ${totals} in library` : totals
+  el('count').textContent = state.connected ? count : ''
   if (state.connected && !shown) {
     emptyMessage = text('p', state.magnets.length ? 'No results.' : 'No magnets in this account.')
     emptyMessage.hidden = state.busy
@@ -238,6 +242,11 @@ function render() {
 }
 for (const action of ['refresh', 'connect', 'disconnect'] as const)
   el(action).addEventListener('click', () => iina.postMessage(action, null))
+el('settings-toggle').addEventListener('click', () => {
+  const settings = el('settings')
+  settings.hidden = !settings.hidden
+  el('settings-toggle').setAttribute('aria-expanded', String(!settings.hidden))
+})
 el('pin-link').addEventListener('click', event => {
   event.preventDefault()
   iina.postMessage('open-pin', null)
