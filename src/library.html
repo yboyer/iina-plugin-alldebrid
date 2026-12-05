@@ -13,20 +13,45 @@
         <p>Your magnets and videos</p>
       </div>
       <div class="actions">
-        <label class="theme-control"
-          >Theme
-          <select aria-label="Theme" id="theme">
-            <option value="system">System</option>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
-          </select></label
-        ><button id="refresh" type="button">Refresh</button
-        ><button id="disconnect" type="button">Sign out</button>
+        <button hidden id="refresh" type="button">Refresh</button>
+        <button hidden id="disconnect" type="button">Sign out</button>
+        <button aria-controls="settings" aria-expanded="false" id="settings-toggle" type="button">
+          Settings
+        </button>
       </div>
     </header>
-    <section id="auth">
-      <h2>Connect your account</h2>
-      <p>Sign in using a PIN. No password needed here.</p>
+    <section aria-labelledby="settings-toggle" hidden id="settings">
+      <label for="theme">Theme</label>
+      <select id="theme">
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+      <label for="tmdb-key">TMDB API key</label>
+      <div class="key-field">
+        <input
+          aria-describedby="tmdb-hint tmdb-privacy"
+          autocomplete="off"
+          id="tmdb-key"
+          placeholder="API key (v3)"
+          type="password"
+        />
+        <button id="tmdb-save" type="button">Save</button>
+      </div>
+      <div class="key-help">
+        <p id="tmdb-hint"></p>
+        <p id="tmdb-privacy">
+          The key is saved in plugin preferences. Movie/series titles, years, and season/episode
+          numbers are sent to TMDB.
+        </p>
+      </div>
+    </section>
+    <p id="tmdb-status" role="status"></p>
+    <section aria-labelledby="auth-title" hidden id="auth">
+      <div>
+        <h2 id="auth-title">Connect your account</h2>
+        <p>Sign in using a PIN. No password needed here.</p>
+      </div>
       <button id="connect" type="button">Sign in to AllDebrid</button>
       <div hidden id="pin">
         <p>Code: <strong id="code"></strong></p>
@@ -35,27 +60,22 @@
         >
       </div>
     </section>
-    <div id="tools">
-      <input
-        aria-label="Search"
-        id="search"
-        placeholder="Search for a video or magnet…"
-        type="search"
-      /><label><input id="ready-only" type="checkbox" /> Ready only</label>
-    </div>
-    <section aria-label="TMDB settings" class="tmdb-settings">
-      <label for="tmdb-key">TMDB API key</label>
-      <input autocomplete="off" id="tmdb-key" placeholder="API key (v3)" type="password" />
-      <button id="tmdb-save" type="button">Save</button>
-      <p id="tmdb-status" role="status"></p>
-      <small
-        >The key is saved in plugin preferences. Movie/series titles, years, and season/episode
-        numbers are sent to TMDB.</small
-      >
+    <section aria-label="Library filters" hidden id="tools">
+      <div class="search-field">
+        <input
+          aria-label="Search for a video or magnet"
+          id="search"
+          placeholder="Search for a video or magnet…"
+          type="search"
+        />
+      </div>
+      <label class="ready-filter"><input id="ready-only" type="checkbox" /> Ready only</label>
     </section>
-    <p aria-live="polite" id="message" role="status"></p>
-    <p id="count"></p>
-    <main id="magnets"></main>
+    <div class="library-status">
+      <p id="count"></p>
+      <p id="message" role="status"></p>
+    </div>
+    <main aria-label="Library results" id="magnets"></main>
     <script src="library-ui.js"></script>
   </body>
 </html>
