@@ -25,14 +25,14 @@ Your AllDebrid account must allow access to magnets and link unlocking. Playback
 - **Refresh** updates your library. Videos in nested folders are included; archives and ISO images are not scanned.
 - **Search** matches magnet names, video paths, and metadata, ignoring case and accents.
 - **Ready only** hides videos that cannot yet be played.
-- **Theme** offers System, Light, and Dark and remembers your choice.
+- **Settings → Theme** offers System, Light, and Dark and remembers your choice.
 - **Delete** hides a video locally, including after refresh or restart. Deleting a magnet's last remaining video **deletes the entire magnet from AllDebrid, including non-video files**. Search and filters do not affect this count. If deletion fails, the last video remains available for retry.
 
 The plugin does not add or restart magnets.
 
 ### Optional TMDB metadata
 
-Enter a TMDB **API key (v3)** and click **Save** to enable titles, episode names, and posters. Get a key from your [TMDB account settings](https://www.themoviedb.org/settings/api). Save an empty key to disable it.
+Open **Settings**, enter a TMDB **API key (v3)**, and click **Save** to enable titles, episode names, and posters. Get a key from your [TMDB account settings](https://www.themoviedb.org/settings/api). Save an empty key to disable it.
 
 Matches use information parsed from filenames and may be imperfect. Titles are requested in French. TMDB failures do not block playback.
 
