@@ -1,6 +1,7 @@
 import type { LibraryState, Metadata } from './types'
 
 type Controls = {
+  'preview-image': HTMLImageElement
   theme: HTMLSelectElement
   search: HTMLInputElement
   'ready-only': HTMLInputElement
@@ -18,6 +19,18 @@ function el(id: string): HTMLElement {
 type MediaButton = HTMLButtonElement & { mediaId?: string; magnetId?: string; isDelete?: boolean }
 
 let state: LibraryState = { connected: false, busy: false, magnets: [] }
+let posterTrigger: HTMLButtonElement | null = null
+const preview = el('poster-preview')
+function closePreview() {
+  preview.hidden = true
+  posterTrigger?.focus()
+  posterTrigger = null
+}
+preview.addEventListener('click', closePreview)
+preview.addEventListener('keydown', event => {
+  if (event.key === 'Tab' || event.key === 'Escape') event.preventDefault()
+  if (event.key === 'Escape') closePreview()
+})
 let renderedKey: string | null = null
 let mediaButtons: MediaButton[] = []
 let emptyMessage: HTMLElement | null = null
@@ -205,16 +218,34 @@ function render() {
         poster.alt = `Poster: ${meta.title || file.name}`
         poster.loading = 'lazy'
         poster.referrerPolicy = 'no-referrer'
+        const enlarge = text('button', '', 'enlarge-poster')
+        enlarge.hidden = true
+        enlarge.setAttribute('aria-label', `Enlarge poster: ${title}`)
+        enlarge.addEventListener('click', () => {
+          posterTrigger = enlarge
+          const image = el('preview-image')
+          image.alt = poster.alt
+          const large = poster.src.replace('/w185/', '/w780/')
+          image.onerror = () => {
+            image.onerror = null
+            image.src = poster.src
+          }
+          image.src = large
+          preview.hidden = false
+          preview.focus()
+        })
         poster.addEventListener('load', () => {
+          enlarge.hidden = false
           placeholder.hidden = true
         })
         poster.addEventListener('error', () => {
+          enlarge.hidden = true
           poster.hidden = true
           placeholder.hidden = false
           placeholder.textContent = 'No poster'
         })
         poster.src = file.poster!
-        slot.append(poster)
+        slot.append(poster, enlarge)
       }
       row.append(slot)
       row.append(remove)
