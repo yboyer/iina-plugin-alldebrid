@@ -7,8 +7,9 @@ import { it } from 'vitest'
 
 const require = createRequire(import.meta.url)
 
-function harness() {
+function harness(observeImages = false) {
   class Node {
+    src = ''
     tag: string
     children: Node[] = []
     listeners: Record<string, () => void> = {}
@@ -50,6 +51,7 @@ function harness() {
     addEventListener(name: string, callback: () => void) {
       this.listeners[name] = callback
     }
+    focus() {}
     setAttribute(name: string, value: string) {
       this.attributes[name] = value
     }
@@ -63,8 +65,23 @@ function harness() {
   }
   const nodes = new Map<string, Node>()
   const messages: unknown[][] = []
-  let receive!: (state: Record<string, unknown>) => void
+  const handlers: Record<string, (value: Record<string, unknown>) => void> = {}
+  const observed = new Set<Node>()
+  let intersect!: (entries: { target: Node; isIntersecting: boolean }[]) => void
   vm.runInNewContext(fs.readFileSync(require.resolve('../dist/plugin/library-ui.js'), 'utf8'), {
+    IntersectionObserver: observeImages
+      ? class {
+          constructor(callback: typeof intersect) {
+            intersect = callback
+          }
+          observe(node: Node) {
+            observed.add(node)
+          }
+          unobserve(node: Node) {
+            observed.delete(node)
+          }
+        }
+      : undefined,
     document: {
       documentElement: { dataset: {} },
       getElementById(id: string) {
@@ -74,13 +91,20 @@ function harness() {
       createElement: (tag: string) => new Node(tag),
     },
     iina: {
-      onMessage: (_: string, callback: typeof receive) => {
-        receive = callback
+      onMessage: (name: string, callback: (typeof handlers)[string]) => {
+        handlers[name] = callback
       },
       postMessage: (...args: unknown[]) => messages.push(args),
     },
   })
-  return { nodes, messages, receive, Node }
+  return {
+    nodes,
+    messages,
+    receive: handlers.state,
+    receiveImage: handlers['tmdb-image'],
+    showImages: () => intersect([...observed].map(target => ({ target, isIntersecting: true }))),
+    Node,
+  }
 }
 const library = {
   connected: true,
@@ -225,6 +249,34 @@ it('clears the submitted TMDB key and loads posters lazily with a failure fallba
   assert.equal(placeholder.textContent, 'No poster')
 })
 
+it('requests cached image bytes when a poster becomes visible and when it is enlarged', () => {
+  const h = harness(true)
+  const url = 'https://image.tmdb.org/t/p/w185/poster.jpg'
+  const source = 'data:image/jpeg;base64,/9gA/9k='
+  h.receive({
+    ...library,
+    tmdbConfigured: true,
+    tmdbImageCache: true,
+    magnets: [{ ...library.magnets[0], files: [{ ...library.magnets[0].files[0], poster: url }] }],
+  })
+  const [, poster, enlarge] = h.nodes.get('magnets')!.children[0].children[2].children
+  assert.equal(poster.src, '')
+  assert.equal(
+    h.messages.some(([name]) => name === 'tmdb-image'),
+    false
+  )
+  h.showImages()
+  assert.deepEqual(h.messages.at(-1), ['tmdb-image', url])
+  h.receiveImage({ url, source })
+  assert.equal(poster.src, source)
+  poster.listeners.load()
+  enlarge.listeners.click()
+  const large = url.replace('/w185/', '/w780/')
+  assert.deepEqual(h.messages.at(-1), ['tmdb-image', large])
+  h.receiveImage({ url: large, source: null })
+  assert.equal(h.nodes.get('preview-image')!.src, large)
+})
+
 it('keeps placeholders for missing movie and episode posters with or without TMDB', () => {
   for (const tmdbConfigured of [false, true]) {
     for (const metadata of [{ title: 'Movie' }, { title: 'Series', season: 3, episode: 1 }]) {
@@ -366,4 +418,160 @@ it('renders season-only metadata without an undefined episode number', () => {
   })
   const info = h.nodes.get('magnets')!.children[0].children[0]
   assert.equal(info.children[1].textContent, 'S02 · 0.0\u00a0MiB')
+})
+
+it('groups episodes across magnets and sorts them by season and episode', () => {
+  const h = harness()
+  const poster = 'https://image.tmdb.org/t/p/w185/series.jpg'
+  const first = {
+    id: '1:0',
+    path: 'Series.S02E10.mkv',
+    metadata: { title: 'Série', year: 2023, season: 2, episode: 10 },
+  }
+  const second = {
+    id: '2:0',
+    path: 'Series.S01E02.mkv',
+    metadata: { title: 'sErie', year: 2023, season: 1, episode: 2 },
+    episodeTitle: 'The return',
+    episodeImage: 'https://image.tmdb.org/t/p/w185/episode.jpg',
+    tmdbTitle: 'La Série',
+    poster,
+  }
+  const third = {
+    id: '2:1',
+    path: 'Series.S02E02.mkv',
+    metadata: { title: 'Serie', year: 2023, season: 2, episode: 2 },
+  }
+  const alternate = { ...third, id: '2:2', path: 'Series.S02E02.720p.mkv' }
+  const movie = { id: '3:0', path: 'Series.mkv', metadata: { title: 'Série', year: 2023 } }
+  const remake = { ...first, id: '4:0', metadata: { ...first.metadata, year: 2025 } }
+  h.receive({
+    ...library,
+    magnets: [
+      { ...library.magnets[0], files: [first] },
+      { id: '3', name: 'Movie', ready: true, files: [movie] },
+      { id: '2', name: 'Pack', ready: true, files: [second, third, alternate] },
+      { id: '4', name: 'Remake', ready: true, files: [remake] },
+    ],
+  })
+  const [group, movieRow, remakeRow] = h.nodes.get('magnets')!.children
+  assert.equal(group.className, 'series')
+  assert.equal(movieRow.className, 'file')
+  assert.equal(remakeRow.className, 'file')
+  const [header, episodes] = group.children
+  const [slot, heading] = header.children
+  const toggle = heading.children[0]
+  const [title, count] = toggle.children[0].children
+  assert.equal(slot.children[1].tag, 'img')
+  assert.equal(title.textContent, 'La Série')
+  assert.equal(count.textContent, '2023 · 3 episodes · 4 videos')
+  assert.equal(toggle.attributes['aria-expanded'], 'false')
+  assert.equal(episodes.hidden, true)
+  toggle.listeners.click()
+  assert.equal(toggle.attributes['aria-expanded'], 'true')
+  assert.equal(episodes.hidden, false)
+  const [seasonOne, seasonTwo] = episodes.children
+  assert.deepEqual(
+    episodes.children.map(season => season.children[0].children[0].textContent),
+    ['Season 1', 'Season 2']
+  )
+  assert.equal(seasonOne.tag, 'details')
+  assert.equal(seasonOne.open, false)
+  assert.equal(seasonTwo.open, false)
+  const rows = [...seasonOne.children[1].children, ...seasonTwo.children[1].children]
+  assert.deepEqual(
+    rows.map(row => row.children[0].children[2].textContent),
+    [second.path, third.path, alternate.path, first.path]
+  )
+  assert.equal(rows[0].children[0].children[0].textContent, 'The return')
+  assert.equal(rows[0].children[2].children[1].src, second.episodeImage)
+  assert.ok(rows.slice(1).every(row => row.children.length === 3))
+  rows[0].children[1].listeners.click()
+  rows[1].children[2].listeners.click()
+  assert.deepEqual(h.messages.slice(-2), [
+    ['play', '2:0'],
+    ['delete-media', '2:1'],
+  ])
+})
+
+it('groups episodes with and without a year when the series has one known year', () => {
+  const h = harness()
+  const episode = (id: string, season: number, number: number, year?: number) => ({
+    id,
+    path: `Silo.${year ? `${year}.` : ''}S0${season}E0${number}.mkv`,
+    metadata: { title: 'Silo', year, season, episode: number },
+  })
+  const magnet = {
+    ...library.magnets[0],
+    files: [episode('1:0', 2, 1), episode('1:1', 2, 2), episode('1:2', 3, 4, 2023)],
+  }
+  h.receive({ ...library, magnets: [magnet] })
+  const container = h.nodes.get('magnets')!
+  const [group] = container.children
+  assert.equal(container.children.length, 1)
+  assert.equal(group.className, 'series')
+  assert.equal(group.children[1].children.length, 2)
+  const search = h.nodes.get('search')!
+  search.value = 'S02'
+  search.listeners.input()
+  assert.equal(container.children[0], group)
+  assert.equal(group.children[1].children.length, 1)
+  search.value = ''
+  search.listeners.input()
+  h.receive({
+    ...library,
+    libraryRevision: 2,
+    magnets: [{ ...magnet, files: [...magnet.files, episode('1:3', 1, 1, 2025)] }],
+  })
+  assert.equal(container.children.length, 3)
+  assert.equal(container.children[0].children[1].children.length, 1)
+})
+
+it('reveals matching episodes during search and keeps the library disclosure state', () => {
+  const h = harness()
+  const episode = (id: string, number: number, resolution: string) => ({
+    id,
+    path: `Series.S01E0${number}.${resolution}.mkv`,
+    metadata: { title: 'Series', season: 1, episode: number, resolution },
+  })
+  const first = episode('1:0', 1, '1080P')
+  const second = episode('1:1', 2, '1080P')
+  const third = episode('1:2', 3, '720P')
+  const magnets = [{ ...library.magnets[0], files: [first, second, third] }]
+  h.receive({ ...library, magnets })
+  const container = h.nodes.get('magnets')!
+  const group = container.children[0]
+  const [header, episodes] = group.children
+  const toggle = header.children[1].children[0]
+  const search = h.nodes.get('search')!
+  search.value = '1080p'
+  search.listeners.input()
+  assert.equal(container.children[0], group)
+  assert.equal(episodes.hidden, false)
+  assert.equal(episodes.children.length, 1)
+  const season = episodes.children[0]
+  assert.equal(season.open, true)
+  assert.equal(season.children[1].children.length, 2)
+  toggle.listeners.click()
+  h.receive({ ...library, libraryRevision: 2, magnets })
+  assert.equal(episodes.hidden, true)
+  search.value = ''
+  search.listeners.input()
+  assert.equal(season.open, false)
+  search.value = '720p'
+  search.listeners.input()
+  assert.equal(container.children[0].className, 'file')
+  search.value = ''
+  search.listeners.input()
+  const reopened = container.children[0]
+  assert.equal(reopened.children[1].hidden, true)
+  reopened.children[0].children[1].children[0].listeners.click()
+  h.receive({
+    ...library,
+    libraryRevision: 3,
+    magnets: [{ ...magnets[0], files: [first, second] }],
+  })
+  assert.equal(container.children[0], reopened)
+  assert.equal(reopened.children[1].hidden, false)
+  assert.equal(reopened.children[1].children[0].children[1].children.length, 2)
 })

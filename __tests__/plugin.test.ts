@@ -23,11 +23,14 @@ type TestState = LibraryState & { message: string; tmdbMessage: string }
 async function harness(
   key = 'secret',
   initialResponse: Responder = () => ({ magnets: [] }),
-  storage: Record<string, unknown> = {}
+  storage: Record<string, unknown> = {},
+  disk = new Map<string, string | Buffer>()
 ) {
   const handlers: Record<string, (value?: string) => void> = {}
   const calls: { url: string; options: RequestOptions }[] = []
   const opened: { url: string }[] = []
+  const downloads: string[] = []
+  const images: { url: string; source: string | null }[] = []
   const timers: (Timer | null)[] = []
   let lastState!: TestState
   let onMainThread = false
@@ -74,7 +77,23 @@ async function harness(
       timers[id - 1] = null
     },
     iina: {
-      http: { get: request, post: request },
+      http: {
+        get: request,
+        post: request,
+        download: async (url: string, path: string) => {
+          downloads.push(url)
+          disk.set(path, Buffer.from([0xff, 0xd8, 0x00, 0xff, 0xd9]))
+        },
+      },
+      file: {
+        exists: (path: string) => disk.has(path),
+        read: (path: string) => String(disk.get(path)),
+        write: (path: string, content: string) => disk.set(path, content),
+        handle: (path: string) => ({
+          read: (length: number) => Buffer.from(disk.get(path)!).subarray(0, length),
+          close() {},
+        }),
+      },
       preferences: {
         get: (name: string) => storage[name],
         set: (name: string, value: unknown) => {
@@ -91,8 +110,9 @@ async function harness(
         onMessage: (name: string, fn: (value?: string) => void) => {
           handlers[name] = fn
         },
-        postMessage: (_: string, state: TestState) => {
-          lastState = JSON.parse(JSON.stringify(state))
+        postMessage: (name: string, value: TestState | (typeof images)[number]) => {
+          if (name === 'tmdb-image') images.push(JSON.parse(JSON.stringify(value)))
+          else lastState = JSON.parse(JSON.stringify(value))
         },
       },
       utils: { open() {} },
@@ -129,6 +149,8 @@ async function harness(
     calls,
     bootCalls,
     opened,
+    downloads,
+    images,
     timers,
     playbackTimers,
     deferPlayback: () => {
@@ -619,13 +641,93 @@ const tmdbLibrary = (url: string) =>
           },
         ],
       }
+
+it('restores TMDB results and image bytes across plugin restarts', async () => {
+  const storage = { 'tmdb-api-key': 'key' }
+  const disk = new Map<string, string | Buffer>()
+  const poster = 'https://image.tmdb.org/t/p/w185/poster.jpg'
+  const episode = 'https://image.tmdb.org/t/p/original/episode.jpg'
+  const first = await harness(
+    'secret',
+    url => {
+      if (url.includes('/search/movie')) return { results: [{ poster_path: '/poster.jpg' }] }
+      if (url.includes('/search/tv')) return { results: [{ id: 42, name: 'Série' }] }
+      if (url.includes('/season/')) return { name: 'Pilote', still_path: '/episode.jpg' }
+      return tmdbLibrary(url)
+    },
+    storage,
+    disk
+  )
+  first.handlers['tmdb-image'](poster)
+  first.handlers['tmdb-image'](episode)
+  await tick()
+  assert.deepEqual(first.downloads, [poster, episode])
+
+  const restarted = await harness('secret', tmdbLibrary, storage, disk)
+  assert.equal(
+    restarted.bootCalls.some(call => call.url.includes('api.themoviedb.org')),
+    false
+  )
+  assert.equal(restarted.state().magnets[0].files[0].poster, poster)
+  assert.equal(restarted.state().magnets[0].files[2].episodeTitle, 'Pilote')
+  assert.equal(restarted.state().magnets[0].files[2].posterPending, false)
+  restarted.handlers['tmdb-image'](poster)
+  restarted.handlers['tmdb-image'](episode)
+  restarted.handlers['tmdb-image']('https://image.tmdb.org/t/p/w185/../../poster.jpg')
+  await tick()
+  assert.deepEqual(restarted.downloads, [])
+  assert.deepEqual(restarted.images, [
+    { url: poster, source: 'data:image/jpeg;base64,/9gA/9k=' },
+    { url: episode, source: 'data:image/jpeg;base64,/9gA/9k=' },
+  ])
+})
+
+it('saves completed TMDB results while another lookup is still pending', async () => {
+  const storage = { 'tmdb-api-key': 'key' }
+  const disk = new Map<string, string | Buffer>()
+  let finishSeriesLookup!: (body: ResponseBody) => void
+  const pendingSeries = new Promise<ResponseBody>(resolve => {
+    finishSeriesLookup = resolve
+  })
+  await harness(
+    'secret',
+    url => {
+      if (url.includes('/search/movie'))
+        return { results: [{ title: 'Amélie', poster_path: '/poster.jpg' }] }
+      if (url.includes('/search/tv')) return pendingSeries
+      return tmdbLibrary(url)
+    },
+    storage,
+    disk
+  )
+
+  try {
+    const restarted = await harness(
+      'secret',
+      url => {
+        if (url.includes('/search/tv')) return { results: [] }
+        return tmdbLibrary(url)
+      },
+      storage,
+      disk
+    )
+    assert.equal(
+      restarted.bootCalls.some(call => call.url.includes('/search/movie')),
+      false
+    )
+    assert.equal(restarted.state().magnets[0].files[0].tmdbTitle, 'Amélie')
+  } finally {
+    finishSeriesLookup({ results: [] })
+  }
+})
+
 it('stores the TMDB key, searches by title and year, caches duplicates and enriches episodes', async () => {
   const storage: Record<string, unknown> = {}
   const h = await harness('secret', tmdbLibrary, storage)
   h.respond(url => {
     if (url.includes('/search/tv'))
       return { results: [{ id: 42, name: 'Série officielle', poster_path: '/series.jpg' }] }
-    if (url.includes('/season/')) return { name: 'Le commencement' }
+    if (url.includes('/season/')) return { name: 'Le commencement', still_path: '/episode.jpg' }
     if (url.includes('/search/movie'))
       return {
         results: [{ title: 'Le Fabuleux Destin d’Amélie Poulain', poster_path: '/poster.jpg' }],
@@ -647,6 +749,10 @@ it('stores the TMDB key, searches by title and year, caches duplicates and enric
   assert.equal(h.state().magnets[0].files[2].poster, 'https://image.tmdb.org/t/p/w185/series.jpg')
   assert.equal(h.state().magnets[0].files[2].tmdbTitle, 'Série officielle')
   assert.equal(h.state().magnets[0].files[2].episodeTitle, 'Le commencement')
+  assert.equal(
+    h.state().magnets[0].files[2].episodeImage,
+    'https://image.tmdb.org/t/p/w185/episode.jpg'
+  )
   assert.equal(h.calls.filter(call => call.url.includes('/search/tv')).length, 1)
   assert.match(
     h.calls.find(call => call.url.includes('/season/'))!.url,
@@ -662,6 +768,7 @@ it('stores the TMDB key, searches by title and year, caches duplicates and enric
   assert.equal(h.state().magnets[0].files[0].poster, null)
   assert.equal(h.state().magnets[0].files[0].tmdbTitle, undefined)
   assert.equal(h.state().magnets[0].files[2].episodeTitle, undefined)
+  assert.equal(h.state().magnets[0].files[2].episodeImage, undefined)
 })
 it('retries TMDB failures on refresh, caches missing posters and keeps playback available', async () => {
   const h = await harness('secret', tmdbLibrary)

@@ -9,6 +9,13 @@ import type {
   Video,
 } from './types'
 import { metadata, videos } from './library'
+import {
+  isTmdbImageUrl,
+  loadTmdbImage,
+  readTmdbMetadata,
+  tmdbExpiry,
+  writeTmdbMetadata,
+} from './tmdb-cache'
 
 const { http, menu, standaloneWindow: view, utils, preferences, global: players } = iina
 
@@ -80,13 +87,10 @@ try {
 let state: LibraryState = { connected: !!apiKey, busy: false, magnets: [], message: '' }
 let tmdbKey = ''
 let posterGeneration = 0
-interface TmdbMatch {
-  id?: number
-  poster: string | null
-  title?: string
-}
-let posterCache = new Map<string, TmdbMatch>()
-let episodeCache = new Map<string, string | null>()
+const { posterCache, episodeCache } = readTmdbMetadata()
+let tmdbCacheDirty = false
+let nextTmdbCacheWrite = 0
+const tmdbImageCache = !!(iina.file && http.download)
 try {
   tmdbKey = String(preferences.get('tmdb-api-key') || '')
 } catch (_) {
@@ -105,6 +109,7 @@ function send() {
     ...state,
     theme,
     tmdbConfigured: !!tmdbKey,
+    tmdbImageCache,
     deleting: Array.from(deletions.keys()),
     deletingMagnets: Array.from(deletions.values()),
   })
@@ -180,24 +185,34 @@ async function request<T = ApiData>(
 function posterIdentity(meta: Metadata) {
   return JSON.stringify([meta.season === undefined ? 'movie' : 'tv', meta.title, meta.year || null])
 }
-function episodeIdentity(file: LibraryFile) {
-  return JSON.stringify([
-    posterIdentity(file.metadata!),
-    file.metadata!.season,
-    file.metadata!.episode,
-  ])
+function episodeIdentity(seriesId: number, meta: Metadata) {
+  return JSON.stringify([seriesId, meta.season, meta.episode])
+}
+function tmdbImage(path: unknown) {
+  if (typeof path === 'string' && /^\/[a-zA-Z0-9_-]+\.(jpg|png)$/.test(path))
+    return `https://image.tmdb.org/t/p/w185${path}`
 }
 function applyTmdb(file: LibraryFile) {
   const match = tmdbKey ? posterCache.get(posterIdentity(file.metadata!)) : undefined
+  const episode = match?.id && episodeCache.get(episodeIdentity(match.id, file.metadata!))
   file.poster = match?.poster || null
   file.tmdbTitle = match?.title
-  file.episodeTitle = tmdbKey ? episodeCache.get(episodeIdentity(file)) || undefined : undefined
+  file.episodeTitle = episode ? episode.title : undefined
+  file.episodeImage = episode ? episode.image : undefined
+}
+function persistTmdbCache() {
+  nextTmdbCacheWrite = Date.now() + 1000
+  tmdbCacheDirty = !writeTmdbMetadata(posterCache, episodeCache)
+}
+function persistTmdbProgress() {
+  tmdbCacheDirty = true
+  if (Date.now() >= nextTmdbCacheWrite) persistTmdbCache()
 }
 async function loadPosters(token: number, revision: number) {
   const key = tmdbKey
   if (!key) return
   const current = () => valid(token) && revision === posterGeneration
-  const files = state.magnets.flatMap(magnet => magnet.files).filter(file => file.metadata?.title)
+  const files = state.magnets.flatMap(magnet => magnet.files).filter(file => file.posterPending)
   const auth = `api_key=${encodeURIComponent(key)}&language=fr-FR`
   async function get(path: string, missingAllowed = false) {
     await new Promise(resolve => setTimeout(resolve, 150))
@@ -238,20 +253,18 @@ async function loadPosters(token: number, revision: number) {
         if (!Array.isArray(body?.results)) throw new Error('Invalid TMDB response')
         const match = body.results[0]
         const title = tv ? match?.name : match?.title
-        const poster = match?.poster_path
         posterCache.set(identity, {
+          expiresAt: tmdbExpiry(),
           id: Number.isInteger(match?.id) && match.id > 0 ? match.id : undefined,
           title: typeof title === 'string' && title.trim() ? title.trim() : undefined,
-          poster:
-            typeof poster === 'string' && /^\/[a-zA-Z0-9_-]+\.(jpg|png)$/.test(poster)
-              ? `https://image.tmdb.org/t/p/w185${poster}`
-              : null,
+          poster: tmdbImage(match?.poster_path) ?? null,
         })
+        persistTmdbProgress()
       }
       applyTmdb(file)
       const match = posterCache.get(identity)!
-      const episode = episodeIdentity(file)
-      if (tv && match.id && meta.episode !== undefined && !episodeCache.has(episode)) {
+      const episode = match.id ? episodeIdentity(match.id, meta) : undefined
+      if (tv && episode && meta.episode !== undefined && !episodeCache.has(episode)) {
         const body = await get(
           `tv/${match.id}/season/${meta.season}/episode/${meta.episode}?${auth}`,
           true
@@ -259,10 +272,12 @@ async function loadPosters(token: number, revision: number) {
         if (!current()) return
         if (body !== null && (!body || typeof body !== 'object' || Array.isArray(body)))
           throw new Error('Invalid TMDB response')
-        episodeCache.set(
-          episode,
-          typeof body?.name === 'string' && body.name.trim() ? body.name.trim() : null
-        )
+        episodeCache.set(episode, {
+          expiresAt: tmdbExpiry(),
+          title: typeof body?.name === 'string' ? body.name.trim() || undefined : undefined,
+          image: tmdbImage(body?.still_path),
+        })
+        persistTmdbProgress()
         applyTmdb(file)
       }
     } catch (_) {
@@ -282,6 +297,9 @@ async function loadPosters(token: number, revision: number) {
 }
 function updatePosters() {
   const revision = ++posterGeneration
+  const now = Date.now()
+  for (const cache of [posterCache, episodeCache])
+    for (const [identity, entry] of cache) if (entry.expiresAt <= now) cache.delete(identity)
   for (const magnet of state.magnets)
     for (const file of magnet.files) {
       applyTmdb(file)
@@ -293,11 +311,18 @@ function updatePosters() {
           (file.metadata.season !== undefined &&
             !!match.id &&
             file.metadata.episode !== undefined &&
-            !episodeCache.has(episodeIdentity(file))))
+            !episodeCache.has(episodeIdentity(match.id, file.metadata!))))
     }
   state.libraryRevision = (state.libraryRevision || 0) + 1
   send()
-  void loadPosters(generation, revision)
+  void loadPosters(generation, revision).finally(() => {
+    if (!tmdbCacheDirty) return
+    persistTmdbCache()
+    if (tmdbCacheDirty && revision === posterGeneration && !state.tmdbMessage) {
+      state.tmdbMessage = 'Unable to save the TMDB metadata cache.'
+      send()
+    }
+  })
 }
 async function refresh(token: number) {
   posterGeneration++
@@ -552,6 +577,11 @@ view.onMessage('ready', () => {
   send()
   if (state.connected && !state.magnets.length) void task(refresh)
 })
+view.onMessage('tmdb-image', async url => {
+  if (!isTmdbImageUrl(url)) return
+  const source = tmdbKey && tmdbImageCache ? await loadTmdbImage(url) : undefined
+  view.postMessage('tmdb-image', { url, source: source ?? null })
+})
 view.onMessage('theme', value => {
   if (!['system', 'light', 'dark'].includes(value)) return
   theme = value
@@ -575,8 +605,10 @@ view.onMessage('tmdb-key', value => {
     return
   }
   tmdbKey = key
-  posterCache = new Map()
-  episodeCache = new Map()
+  posterCache.clear()
+  episodeCache.clear()
+  persistTmdbCache()
+  nextTmdbCacheWrite = 0
   state.tmdbMessage = key ? 'TMDB enabled.' : 'TMDB disabled.'
   updatePosters()
 })
@@ -609,8 +641,6 @@ view.onMessage('disconnect', () => {
   filesById = {}
   statuses = new Map()
   fileCache = new Map()
-  posterCache = new Map()
-  episodeCache = new Map()
   statusCounter = 0
   statusSession = Math.floor(Math.random() * 2147483647) + 1
   state = { connected: false, busy: false, magnets: [], message: 'Signed out.' }

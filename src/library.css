@@ -71,6 +71,8 @@ body {
 }
 h1,
 h2,
+h3,
+h4,
 p {
   margin: 0;
 }
@@ -336,13 +338,16 @@ h2 {
   display: none;
 }
 #magnets {
+  --row-padding: 16px;
+  --poster-width: 52px;
+  --row-gap: 14px;
   background: var(--surface);
   border-radius: 12px;
 }
 #magnets > * + * {
   border-top: 1px solid var(--divider);
 }
-.file button.enlarge-poster {
+.poster-slot button.enlarge-poster {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -377,22 +382,24 @@ h2 {
   object-fit: contain;
 }
 .file,
-.magnet-notice {
-  padding: 12px 16px;
+.magnet-notice,
+.series-header {
+  padding: 12px var(--row-padding);
   overflow-wrap: anywhere;
 }
 .file {
   display: grid;
   grid-template-areas: 'poster info play delete';
-  grid-template-columns: 52px minmax(0, 1fr) auto auto;
-  gap: 8px 14px;
+  grid-template-columns: var(--poster-width) minmax(0, 1fr) auto auto;
+  gap: 8px var(--row-gap);
   align-items: center;
 }
 .file-info {
   grid-area: info;
   min-width: 0;
 }
-.file-info h2 {
+.file-info h2,
+.file-info h4 {
   font-size: 1.143rem;
   font-weight: 600;
   line-height: 1.35;
@@ -462,6 +469,119 @@ h2 {
   height: 100%;
   object-fit: cover;
 }
+.series-header {
+  position: relative;
+  display: grid;
+  grid-template-areas: 'poster title';
+  grid-template-columns: var(--poster-width) minmax(0, 1fr);
+  gap: var(--row-gap);
+  align-items: center;
+}
+.series-header:hover {
+  background: var(--control-hover);
+}
+.series-header .enlarge-poster {
+  z-index: 1;
+}
+.series-toggle,
+.series-season {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+}
+.series-toggle {
+  width: 100%;
+  min-height: 60px;
+  padding-left: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+  background: transparent;
+  border: 0;
+}
+.series-toggle:not(:disabled):hover {
+  background: transparent;
+}
+.series-toggle::before {
+  position: absolute;
+  inset: 0;
+  content: '';
+}
+.series-title,
+.series-count {
+  display: block;
+}
+.series-title {
+  font-size: 1.143rem;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.series-count {
+  margin-top: 4px;
+  font-size: 0.875rem;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+  color: var(--metadata);
+}
+.series-toggle::after,
+.series-season::after {
+  flex: 0 0 6px;
+  height: 6px;
+  margin-right: 2px;
+  content: '';
+  border: solid var(--muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+.series-toggle[aria-expanded='true']::after,
+details[open] > .series-season::after {
+  transform: translateY(2px) rotate(225deg);
+}
+.series-episodes {
+  padding: 8px var(--row-padding) 12px
+    calc(var(--row-padding) + var(--poster-width) + var(--row-gap));
+}
+.series-episodes > details + details {
+  margin-top: 4px;
+}
+.series-season {
+  min-height: 44px;
+  font-size: 0.929rem;
+  font-weight: 600;
+  color: var(--metadata);
+  cursor: pointer;
+  list-style: none;
+  background: var(--background);
+  border: 1px solid transparent;
+  border-radius: 7px;
+}
+.series-season::-webkit-details-marker {
+  display: none;
+}
+.series-season:hover {
+  background: var(--control-hover);
+  border-radius: 0;
+}
+.series-season h3 {
+  font: inherit;
+}
+.series-episode {
+  grid-template-areas: 'info play delete';
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  padding-inline: 13px 0;
+}
+.file-with-episode-image {
+  grid-template-areas: 'poster info play delete';
+  grid-template-columns: 88px minmax(0, 1fr) auto auto;
+}
+.file-with-episode-image .poster-slot {
+  height: 50px;
+}
+.series-episode + .series-episode {
+  border-top: 1px solid var(--divider);
+}
 .magnet-notice {
   font-weight: 600;
 }
@@ -499,15 +619,32 @@ h2 {
     justify-self: start;
     margin-top: 4px;
   }
+  #magnets {
+    --row-padding: 12px;
+    --poster-width: 44px;
+    --row-gap: 10px;
+  }
   .file {
     grid-template-areas: 'poster info info' 'poster play delete';
-    grid-template-columns: 44px auto minmax(0, 1fr);
-    column-gap: 10px;
+    grid-template-columns: var(--poster-width) auto minmax(0, 1fr);
     align-items: start;
-    padding: 12px;
+  }
+  .series-episode {
+    grid-template-areas: 'info info info' 'play delete .';
+    grid-template-columns: auto auto minmax(0, 1fr);
+  }
+  .series-episodes {
+    padding-left: var(--row-padding);
   }
   .poster-slot {
     height: 66px;
+  }
+  .file-with-episode-image {
+    grid-template-areas: 'poster info info' 'poster play delete';
+    grid-template-columns: 64px auto minmax(0, 1fr);
+  }
+  .file-with-episode-image .poster-slot {
+    height: 36px;
   }
   .file button {
     justify-self: start;

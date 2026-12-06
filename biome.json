@@ -3,7 +3,7 @@
   "extends": ["@yboyer/config/biome.json"],
   "overrides": [
     {
-      "includes": ["src/global.ts", "src/library-ui.ts"],
+      "includes": ["src/global.ts", "src/library-ui.ts", "src/tmdb-cache.ts"],
       "javascript": {
         "globals": ["iina"]
       }

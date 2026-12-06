@@ -21,6 +21,7 @@ export interface Video {
   size: number
 }
 export interface LibraryFile extends Omit<Video, 'link'> {
+  episodeImage?: string
   episodeTitle?: string
   id: string
   metadata?: Metadata
@@ -47,6 +48,7 @@ export interface LibraryState {
   pin?: { code: string; url: string }
   theme?: string
   tmdbConfigured?: boolean
+  tmdbImageCache?: boolean
   tmdbMessage?: string
 }
 export interface Status {
