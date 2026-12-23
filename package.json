@@ -17,7 +17,7 @@
     "@tsconfig/node26": "26.0.2",
     "@types/node": "26.6.12",
     "@yboyer/config": "2.4.2",
-    "tsdown": "0.23.10",
+    "tsdown": "0.23.11",
     "typescript": "7.1.2",
     "vitest": "5.1.2"
   }
